@@ -1,0 +1,101 @@
+kind: AdaptiveDialog
+beginDialog:
+  kind: OnRedirect
+  id: main
+  actions:
+    - kind: SetVariable
+      id: setOpenItems
+      variable: init:Topic.OpenItems
+      value: |-
+        =Filter(Global.NP_Questions,
+          Switch(Key,
+            "RequestedTitle", IsBlank(Global.NP_Intake.RequestedTitle),
+            "Sales", IsBlank(Global.NP_Intake.Sales) && Not("Unsure about sales:" in Global.NP_Intake.ClassificationNotes),
+            "RelationshipManager", IsBlank(Global.NP_Intake.RelationshipManager) && Not("Unsure about relationship manager:" in Global.NP_Intake.ClassificationNotes),
+            "NMLS", IsBlank(Global.NP_Intake.NMLS),
+            "BusinessReason", IsBlank(Global.NP_Intake.BusinessReason),
+            "PrimaryPurpose", IsBlank(Global.NP_Intake.PrimaryPurpose),
+            "DailyWork", IsBlank(Global.NP_Intake.DailyWork),
+            "RequestType", IsBlank(Global.NP_Intake.RequestType),
+            "ReportsTo", IsBlank(Global.NP_Intake.ReportsTo) || Global.NP_SupervisorPending,
+            "DirectReports", IsBlank(Global.NP_Intake.HasDirectReports) && Not("Direct reports undecided:" in Global.NP_Intake.ClassificationNotes),
+            "Department", IsBlank(Global.NP_Intake.Department),
+            "OwnedScope", IsBlank(Global.NP_Intake.OwnedScope),
+            "Decisions", IsBlank(Global.NP_Intake.Decisions),
+            "Education", IsBlank(Global.NP_Intake.Education),
+            "Experience", IsBlank(Global.NP_Intake.Experience),
+            "Certifications", IsBlank(Global.NP_Intake.LicenseStatus),
+            false
+          )
+        )
+
+    - kind: SetVariable
+      id: setNextQuestion
+      variable: init:Topic.Next
+      value: =First(Topic.OpenItems)
+
+    - kind: ConditionGroup
+      id: checkQuestionsRemain
+      conditions:
+        - id: questionsRemain
+          condition: =Not(IsBlank(Topic.Next))
+          actions:
+            - kind: InvokeAIBuilderModelAction
+              id: writeIntakeReply
+              input:
+                binding:
+                  Mode: ="ask"
+                  PreviousQuestion: =Global.NP_LastAsk
+                  LastAnswer: =System.Activity.Text
+                  SavedFields: =Global.NP_Interp.structuredOutput.saved_summary
+                  IntakeJSON: =JSON(Global.NP_Intake)
+                  NextQuestionJSON: =JSON(Topic.Next)
+                  NewFlags: =Concat(Global.NP_Interp.structuredOutput.observations, text, " ")
+              output:
+                binding:
+                  predictionOutput: Topic.IntakeReply
+              aIModelId: <<INTAKE_REPLY_PROMPT_ID>>
+
+            - kind: SendActivity
+              id: sendIntakeReply
+              activity: "{Topic.IntakeReply.text}"
+
+            - kind: SetVariable
+              id: setCurrentItem
+              variable: Global.NP_CurrentItem
+              value: =Topic.Next.Key
+
+            - kind: SetVariable
+              id: setLastAsk
+              variable: Global.NP_LastAsk
+              value: =Topic.IntakeReply.text
+
+      elseActions:
+        - kind: InvokeAIBuilderModelAction
+          id: writeDraftLeadIn
+          input:
+            binding:
+              Mode: ="draft_next"
+              PreviousQuestion: =Global.NP_LastAsk
+              LastAnswer: =System.Activity.Text
+              SavedFields: =Global.NP_Interp.structuredOutput.saved_summary
+              IntakeJSON: =JSON(Global.NP_Intake)
+              NextQuestionJSON: ="{}"
+              NewFlags: =Concat(Global.NP_Interp.structuredOutput.observations, text, " ")
+          output:
+            binding:
+              predictionOutput: Topic.DoneReply
+          aIModelId: <<INTAKE_REPLY_PROMPT_ID>>
+
+        - kind: SendActivity
+          id: sendDraftLeadIn
+          activity: "{Topic.DoneReply.text}"
+
+        - kind: SendActivity
+          id: sendTestDump
+          activity: "TEST - captured intake: {JSON(Global.NP_Intake)} | people_leadership: {Global.NP_PeopleLeadership}"
+
+        - kind: SetVariable
+          id: setStageReadyToDraft
+          variable: Global.NP_Stage
+          value: ="ReadyToDraft"
